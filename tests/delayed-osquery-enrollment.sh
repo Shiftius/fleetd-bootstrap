@@ -32,12 +32,11 @@ root=$2
 if [[ -v ORBIT_ENROLL_SECRET_PATH ]]; then
     printf 'orbit-test-identity' > "$root/secret-orbit-node-key.txt"
     ldb --db="$root/osquery.db" --create_if_missing put fixture initial
-    ldb --db="$root/osquery.db" create_column_family configurations
     # An initialized DB, and even an empty nodeKey record, are not enrollment.
-    ldb --db="$root/osquery.db" --column_family=configurations put nodeKey ''
+    ldb --db="$root/osquery.db" put nodeKey ''
     sleep 7
     test -s "$ORBIT_ENROLL_SECRET_PATH"
-    ldb --db="$root/osquery.db" --column_family=configurations put nodeKey osquery-test-identity
+    ldb --db="$root/osquery.db" put nodeKey osquery-test-identity
 else
     [[ ${ORBIT_ENROLL_SECRET:-} == bootstrap-no-enrollment-credential ]]
 fi

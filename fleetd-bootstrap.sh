@@ -184,12 +184,20 @@ started=true
 systemctl start --no-block "$service"
 
 osquery_enrolled() {
+    local family
     [[ -s $data/osquery.db/CURRENT ]] || return 1
     # Read osquery's cached TLS node key without locking or changing the live
     # database. Pass only a boolean up: the node key is never printed or saved.
-    timeout 4s ldb --db="$data/osquery.db" --secondary_path="$stage/rocksdb" \
-        --column_family=configurations get nodeKey 2>/dev/null |
-        awk 'NF { present = 1 } END { exit !present }'
+    # The packaged agent can map its logical configurations domain to the
+    # default RocksDB family. Recognize both layouts, not arbitrary DB content.
+    for family in default configurations; do
+        if timeout 4s ldb --db="$data/osquery.db" --secondary_path="$stage/rocksdb" \
+            --column_family="$family" --value_hex get nodeKey 2>/dev/null |
+            awk '/^0[xX][[:xdigit:]]+$/ { present = 1 } END { exit !present }'; then
+            return 0
+        fi
+    done
+    return 1
 }
 deadline=$((SECONDS + 90))
 while [[ ! -s $data/secret-orbit-node-key.txt ]] || ! osquery_enrolled; do

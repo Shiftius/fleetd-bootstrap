@@ -80,11 +80,13 @@ if [[ -e $data || -L $data || -e $unit || -L $unit ]]; then
     [[ ! -L $data && ! -L $unit && -f $data/.managed && -f $unit ]] || fail 'instance path already in use'
     [[ $(< "$data/origin") == "$origin" && $(< "$data/digest") == "$digest" && $(< "$data/scripts") == "$scripts" ]] ||
         fail 'refusing to change an existing instance'
-    [[ -s $data/secret-orbit-node-key.txt ]] && systemctl is-enabled --quiet "$service" &&
+    [[ -f $data/.enrollment-verified && -s $data/secret-orbit-node-key.txt ]] &&
+        systemctl is-enabled --quiet "$service" &&
         systemctl is-active --quiet "$service" || fail 'existing installation requires repair'
     printf 'Already installed: %s\n' "$service"
     exit 0
 fi
+command -v ldb >/dev/null || fail 'RocksDB ldb is required to verify osquery enrollment'
 [[ $(systemctl show --property=LoadState --value "$service") == not-found ]] || fail 'systemd unit name already in use'
 case $(uname -m) in
     x86_64) platform=linux ;;
@@ -128,7 +130,7 @@ binary=bin/orbit/$platform/stable/orbit
 for path in secret.txt secret-orbit-node-key.txt osquery.db; do
     [[ ! -e $orbit_tree/$path && ! -L $orbit_tree/$path ]] || fail 'package contains enrollment state'
 done
-for path in origin orbit-binary scripts digest .managed bootstrap; do
+for path in origin orbit-binary scripts digest .managed .enrollment-verified bootstrap; do
     [[ ! -e $orbit_tree/$path && ! -L $orbit_tree/$path ]] || fail 'package contains a reserved path'
 done
 chown -R root:root "$orbit_tree"
@@ -181,11 +183,21 @@ unset bootstrap_input
 started=true
 systemctl start --no-block "$service"
 
+osquery_enrolled() {
+    [[ -s $data/osquery.db/CURRENT ]] || return 1
+    # Read osquery's cached TLS node key without locking or changing the live
+    # database. Pass only a boolean up: the node key is never printed or saved.
+    timeout 4s ldb --db="$data/osquery.db" --secondary_path="$stage/rocksdb" \
+        --column_family=configurations get nodeKey 2>/dev/null |
+        awk 'NF { present = 1 } END { exit !present }'
+}
 deadline=$((SECONDS + 90))
-while [[ ! -s $data/secret-orbit-node-key.txt || ! -s $data/osquery.db/CURRENT ]]; do
-    [[ $SECONDS -lt $deadline && -s $input ]] || fail 'local enrollment did not complete; verify the target and package'
+while [[ ! -s $data/secret-orbit-node-key.txt ]] || ! osquery_enrolled; do
+    [[ $SECONDS -lt $deadline && -s $input ]] ||
+        fail 'Orbit and osquery enrollment not confirmed; verify the target, package and ldb compatibility'
     sleep 2
 done
+[[ -s $input && $SECONDS -lt $deadline ]] || fail 'enrollment confirmation expired'
 rm -f -- "$input"
 # Wait for the old cgroup to stop before checking the credential-free start.
 systemctl restart "$service"
@@ -200,14 +212,15 @@ processes_ready() {
     [[ $orbit == true && $osquery == true ]] && systemctl is-active --quiet "$service"
 }
 deadline=$((SECONDS + 35))
-until processes_ready; do
-    [[ $SECONDS -lt $deadline ]] || fail 'Orbit and osquery did not come up after secret cleanup'
+until processes_ready && osquery_enrolled; do
+    [[ $SECONDS -lt $deadline ]] || fail 'Orbit and enrolled osquery did not come up after secret cleanup'
     sleep 2
 done
 main_pid=$(systemctl show --property=MainPID --value "$service")
 sleep 5
 [[ $main_pid != 0 && $(systemctl show --property=MainPID --value "$service") == "$main_pid" ]] &&
-    processes_ready || fail 'the credential-free service did not stay active'
+    processes_ready && osquery_enrolled || fail 'the credential-free service did not stay enrolled and active'
+touch "$data/.enrollment-verified"
 systemctl enable --quiet "$service"
 success=true
 printf 'Installed %s; enrollment input removed. Confirm the host checks in on the Fleet server.\n' "$service"

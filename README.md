@@ -5,6 +5,7 @@ Enroll a Linux host into Fleet with a configless `fleetd` package. Run this help
 ## Requirements
 
 - Linux on x86-64 or ARM64, with Bash, systemd, cgroup v2, a tmpfs at `/run`, and `unshare`, `flock`, and standard Linux utilities.
+- A compatible RocksDB `ldb` binary on the system path with secondary-instance support (from `rocksdb-tools` on Debian/Ubuntu). The helper fails closed if it can't confirm the osquery key using the installed reader.
 - A trusted, matching-architecture configless Fleet DEB or RPM with the standard `/opt/orbit` payload. Use `dpkg-deb` for DEBs or `rpm2cpio` and `cpio` for RPMs. Do not use an installer that embeds enrollment settings.
 - The package's SHA-256 from a trusted source. A digest copied from the same untrusted place as a package is not an authenticity check. Review and pin the helper source before running it as root.
 - The target's HTTPS origin and an enrollment secret delivered privately at runtime. The origin must have a certificate trusted by the host. There is no option to bypass TLS verification.
@@ -22,8 +23,10 @@ Run from a trusted root session. This example assumes your secret provider has a
 
 The caller owns the input source. Prefer a direct pipe from a trusted secret provider, or remove your source file when done. Do not pass the enrollment secret as an argument, export it, or put it in user data, shell history, or a script. Don't enable tracing or input recording on the secret delivery path.
 
-The helper verifies the package before extracting its agent payload (package hooks are not run). It starts an isolated service, waits for local enrollment state, removes its root-only runtime secret, then restarts and enables the service. A systemd timer discards the runtime secret and stops unfinished enrollment if the installer is interrupted. The instance URL and host node keys remain on disk in root-private state; credential-free restart still requires those node keys to be valid. Confirm online check-in on the Fleet server after installation. A local success status alone isn't proof of server-side connectivity.
+The helper verifies the package before extracting its agent payload (package hooks are not run). It starts an isolated service and waits for both the Orbit node key and osquery's cached TLS node key. Opening the osquery database alone does not count as enrollment. The database is read via a RocksDB secondary instance in root-only runtime storage; neither key is logged. The helper removes the runtime enrollment secret, restarts the agent, then enables the service only after the processes are running and the osquery key is still present. A systemd timer discards the runtime secret and stops unfinished enrollment if the installer is interrupted. Confirm online check-in on the Fleet server after installation. A local success status alone isn't proof of server-side connectivity.
 
 Remote scripts are disabled by default. Pass `--enable-scripts` only if the Fleet operators are authorized to execute scripts on the host. This helper pins the supplied payload by disabling Orbit's automatic updates; operators must qualify and maintain their own upgrade path. It does not silently replace or repoint an existing installation. A failed install can leave a disabled unit and local agent state for investigation, but not the helper's enrollment input. Review the target and its state before retrying or removing it.
 
 This is an independent Linux helper. Test your specific distro, Fleet package, and Fleet server on a disposable host before production use. No Fleet binaries or deployment configuration are distributed here.
+
+To exercise delayed osquery enrollment and the credential-free restart with a synthetic package, run `sudo bash tests/delayed-osquery-enrollment.sh` on a disposable Debian/Ubuntu systemd VM.

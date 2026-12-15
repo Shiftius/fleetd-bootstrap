@@ -26,7 +26,8 @@ docker pull --platform linux/amd64 "$wix"
 docker tag "$wix" fleetdm/wix:latest
 
 msi="fleetd-configless-windows-1.65.0-$suffix.msi"
-(cd -- "$work" && "$fleetctl" package --type=msi --arch="$arch" --fleet-url=dummy \
+# WiX needs the upstream builder's 0755 payload directory. This build has no credentials.
+(umask 022; cd -- "$work" && "$fleetctl" package --type=msi --arch="$arch" --fleet-url=dummy \
     --enroll-secret=dummy --disable-updates --disable-open-folder --outfile="$msi")
 msiinfo export "$work/$msi" Property | awk -F '\t' '
     $1 == "FLEET_URL" { url = $2 }

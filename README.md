@@ -18,7 +18,8 @@ Use `bash install.sh ID HTTPS_ORIGIN deb|rpm` from a reviewed checkout to
 fetch the versioned [Linux release packages](https://github.com/Shiftius/fleetd-bootstrap/releases/tag/fleetd-configless-1.64.0)
 after they are published. The launcher picks the package for the host CPU,
 passes its approved digest and the input stream to the same enrollment helper,
-and removes the downloaded archive. It does not enable Fleet remote scripts.
+and removes the downloaded archive. Pass `--enable-scripts` and/or
+`--enable-auto-updates` to opt in to those features for the target.
 An unavailable release fails before enrollment. No GitHub token is needed for
 the published release.
 
@@ -34,7 +35,16 @@ The caller owns the input source. Prefer a direct pipe from a trusted secret pro
 
 The helper verifies the package before extracting its agent payload (package hooks are not run). It starts an isolated service and waits for both the Orbit node key and osquery's cached TLS node key. Opening the osquery database alone does not count as enrollment. The database is read via a RocksDB secondary instance in root-only runtime storage; neither key is logged. The helper removes the runtime enrollment secret, restarts the agent, then enables the service only after the processes are running and the osquery key is still present. A systemd timer discards the runtime secret and stops unfinished enrollment if the installer is interrupted. Confirm online check-in on the Fleet server after installation. A local success status alone isn't proof of server-side connectivity.
 
-Remote scripts are disabled by default. Pass `--enable-scripts` only if the Fleet operators are authorized to execute scripts on the host. This helper pins the supplied payload by disabling Orbit's automatic updates; operators must qualify and maintain their own upgrade path. It does not silently replace or repoint an existing installation. A failed install can leave a disabled unit and local agent state for investigation, but not the helper's enrollment input. Review the target and its state before retrying or removing it.
+Remote scripts and automatic agent updates are off when the caller does not
+request them. `--enable-scripts` lets authorized Fleet operators run scripts on
+the host. `--enable-auto-updates` keeps the verified package in use until the
+enrollment input is scrubbed, then allows signed Fleet updates on the stable
+Orbit and osquery channels. Orbit checks at startup and on its normal
+approximately 15-minute schedule. Pinning a package checksum authenticates
+the initial payload; it does not pin a running agent with updates enabled.
+These options do not silently change an existing installation. A failed
+install can leave a disabled unit and local agent state for investigation, but
+not the helper's enrollment input. Review that state before retrying.
 
 This is an independent Linux helper. Test your specific distro, Fleet package, and Fleet server on a disposable host before production use. No Fleet binaries or deployment configuration are distributed here.
 

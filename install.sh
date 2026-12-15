@@ -5,14 +5,22 @@ set -euo pipefail
 umask 077
 
 usage() {
-    printf '%s\n' 'Usage: bash install.sh ID HTTPS_ORIGIN deb|rpm' \
+    printf '%s\n' 'Usage: bash install.sh ID HTTPS_ORIGIN deb|rpm [--enable-scripts] [--enable-auto-updates]' \
         'Run from a trusted checkout on the target host. Provide the enrollment secret on stdin.'
 }
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
-if [[ $# != 3 ]]; then usage >&2; exit 2; fi
+if [[ $# -lt 3 ]]; then usage >&2; exit 2; fi
+id=$1 origin=$2 format=$3
+shift 3
+for option do
+    case $option in
+        --enable-scripts|--enable-auto-updates) ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
 
 release=https://github.com/Shiftius/fleetd-bootstrap/releases/download/fleetd-configless-1.64.0
-case "$3:$(uname -m)" in
+case "$format:$(uname -m)" in
     deb:x86_64)
         package=fleet-osquery_1.64.0_amd64.deb
         sha256=f79433793bbf3fd1284d1739933d0d3012e768256fb79fa4c4a8ecd7f7cbaf0e
@@ -40,4 +48,4 @@ curl --fail --silent --show-error --location --proto '=https' --proto-redir '=ht
     --max-time 120 --output "$stage/$package" "$release/$package" < /dev/null
 
 # The helper verifies these bytes before unpacking or reading the enrollment input.
-/bin/bash "$helper" install "$1" "$2" "$stage/$package" "$sha256"
+/bin/bash "$helper" install "$id" "$origin" "$stage/$package" "$sha256" "$@"

@@ -1,0 +1,38 @@
+name: Fleet bootstrap CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  shell-checks:
+    name: Fleet helper checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check Bash syntax
+        run: |
+          bash -n fleetd-bootstrap.sh
+          bash -n tests/delayed-osquery-enrollment.sh
+
+      - name: Install test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends shellcheck rocksdb-tools
+
+      - name: Lint and smoke-test the helper
+        run: |
+          shellcheck --severity=warning fleetd-bootstrap.sh tests/delayed-osquery-enrollment.sh
+          bash fleetd-bootstrap.sh --help
+
+      - name: Test delayed enrollment and restart after scrubbing
+        run: sudo bash tests/delayed-osquery-enrollment.sh

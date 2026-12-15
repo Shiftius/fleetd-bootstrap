@@ -29,4 +29,14 @@ Remote scripts are disabled by default. Pass `--enable-scripts` only if the Flee
 
 This is an independent Linux helper. Test your specific distro, Fleet package, and Fleet server on a disposable host before production use. No Fleet binaries or deployment configuration are distributed here.
 
-To exercise delayed osquery enrollment and the credential-free restart with a synthetic package, run `sudo bash tests/delayed-osquery-enrollment.sh` on a disposable Debian/Ubuntu systemd VM.
+## Development checks
+
+The `Fleet helper checks` job runs Bash syntax checks, warning-level ShellCheck,
+the helper's `--help` smoke test, and the delayed-enrollment regression. The
+regression uses a synthetic package and a fake credential on a disposable
+GitHub-hosted Linux runner; it needs no Fleet or AWS access. To run it locally,
+use a disposable Debian/Ubuntu systemd VM with `rocksdb-tools` installed:
+`sudo bash tests/delayed-osquery-enrollment.sh`.
+
+Submit changes to `main` through a pull request. The synthetic regression is a
+baseline; it does not replace a Fleet canary for changes to enrollment behavior.

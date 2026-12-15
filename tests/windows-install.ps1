@@ -53,6 +53,10 @@ if (Get-ItemProperty -LiteralPath $key -Name Environment -ErrorAction SilentlyCo
     throw 'Temporary service configuration was not removed.'
 }
 $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+if (Get-Process -Name orbit,osqueryd -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path.StartsWith((Join-Path $programFiles 'Orbit\'), [StringComparison]::OrdinalIgnoreCase) }) {
+    throw 'An Orbit or osquery process survived failed enrollment cleanup.'
+}
 if (Get-ChildItem -LiteralPath $programFiles -Filter 'FleetdBootstrap-*') { throw 'Credential staging was not removed.' }
 if (Test-Path -LiteralPath (Join-Path $programFiles 'Orbit\secret.txt')) { throw 'An enrollment file remains in the agent root.' }
 if (Get-ScheduledTask -TaskName 'FleetdBootstrap-Expiry-*' -ErrorAction SilentlyContinue) { throw 'The watchdog was not unregistered.' }

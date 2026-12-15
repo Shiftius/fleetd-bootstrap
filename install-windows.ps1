@@ -53,7 +53,27 @@ function Stop-OrbitAndWait {
     $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$serviceName'").ProcessId
     $process = if ($servicePid) { Get-Process -Id $servicePid -ErrorAction SilentlyContinue }
     Stop-Service -Name $serviceName -Force
-    if ($process -and -not $process.WaitForExit(20000)) { throw 'Orbit did not exit after the stop request.' }
+    if ($process) { [void]$process.WaitForExit(5000) }
+
+    # The service can report Stopped while its osquery worker still holds the log
+    # and enrollment environment. Only stop binaries inside the newly owned root.
+    $prefix = "$installRoot\"
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        $owned = @(Get-CimInstance Win32_Process -Filter "Name='orbit.exe' OR Name='osqueryd.exe'" |
+            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+        if (-not $owned.Count) { return }
+        foreach ($item in $owned) {
+            $child = Get-Process -Id $item.ProcessId -ErrorAction SilentlyContinue
+            if ($child -and $child.Path -and $child.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                Stop-Process -InputObject $child -Force -ErrorAction SilentlyContinue
+                [void]$child.WaitForExit(5000)
+            }
+        }
+    }
+    if (Get-CimInstance Win32_Process -Filter "Name='orbit.exe' OR Name='osqueryd.exe'" |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }) {
+        throw 'An Orbit or osquery process still holds the installation open.'
+    }
 }
 
 function Get-BinaryMachine([string]$BinaryPath) {
@@ -161,6 +181,9 @@ try {
 Set-Service -Name '$serviceName' -StartupType Disabled -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath '$secretFile' -Force -ErrorAction SilentlyContinue
 Stop-Service -Name '$serviceName' -Force -ErrorAction SilentlyContinue
+Get-Process -Name orbit,osqueryd -ErrorAction SilentlyContinue | Where-Object {
+    `$_.Path -and `$_.Path.StartsWith('$installRoot\', [StringComparison]::OrdinalIgnoreCase)
+} | Stop-Process -Force -ErrorAction SilentlyContinue
 Remove-ItemProperty -LiteralPath '$serviceKey' -Name Environment -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath '$generatedSecret' -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath '$work' -Recurse -Force -ErrorAction SilentlyContinue

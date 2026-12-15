@@ -22,7 +22,9 @@ jobs:
       - name: Check Bash syntax
         run: |
           bash -n fleetd-bootstrap.sh
+          bash -n install.sh
           bash -n tests/delayed-osquery-enrollment.sh
+          bash -n tests/release-install.sh
 
       - name: Install test tools
         run: |
@@ -31,8 +33,12 @@ jobs:
 
       - name: Lint and smoke-test the helper
         run: |
-          shellcheck --severity=warning fleetd-bootstrap.sh tests/delayed-osquery-enrollment.sh
+          shellcheck --severity=warning fleetd-bootstrap.sh install.sh tests/*.sh
           bash fleetd-bootstrap.sh --help
+          bash install.sh --help
+
+      - name: Test release package selection and cleanup
+        run: bash tests/release-install.sh
 
       - name: Test delayed enrollment and restart after scrubbing
         run: sudo bash tests/delayed-osquery-enrollment.sh

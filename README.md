@@ -14,6 +14,15 @@ See [Fleet's configless deployment guide](https://fleetdm.com/guides/config-less
 
 ## Usage
 
+Use `bash install.sh ID HTTPS_ORIGIN deb|rpm` from a reviewed checkout to
+fetch the versioned [Linux release packages](https://github.com/Shiftius/fleetd-bootstrap/releases/tag/fleetd-configless-1.64.0)
+after they are published. The launcher picks the package for the host CPU,
+passes its approved digest and the input stream to the same enrollment helper,
+and removes the downloaded archive. It does not enable Fleet remote scripts.
+An unavailable release fails before enrollment. No GitHub token is needed for
+the published release.
+
+For a package already staged by your provisioner, use the helper directly.
 Run from a trusted root session. This example assumes your secret provider has already written one line to a root-only file in `/run`; the helper never reads from a cloud service. Supply the real package digest in `PACKAGE_SHA256`.
 
 ```bash
@@ -32,7 +41,7 @@ This is an independent Linux helper. Test your specific distro, Fleet package, a
 ## Development checks
 
 The `Fleet helper checks` job runs Bash syntax checks, warning-level ShellCheck,
-the helper's `--help` smoke test, and the delayed-enrollment regression. The
+CLI smoke checks, release selection tests, and the delayed-enrollment regression. The
 regression uses a synthetic package and a fake credential on a disposable
 GitHub-hosted Linux runner; it needs no Fleet or AWS access. To run it locally,
 use a disposable Debian/Ubuntu systemd VM with `rocksdb-tools` installed:

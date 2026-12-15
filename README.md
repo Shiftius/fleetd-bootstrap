@@ -2,6 +2,8 @@
 
 Enroll a Linux host into Fleet with a configless `fleetd` package. Run this helper once per target, using a different local ID for each Fleet server. It does not use Ansible, a cloud provider, an artifact registry, or any preconfigured Fleet server. It does not modify or replace a native `orbit.service`.
 
+For native Windows x64 and ARM64, see [Windows provisioning](docs/windows.md).
+
 ## Requirements
 
 - Linux on x86-64 or ARM64, with Bash, systemd, cgroup v2, a tmpfs at `/run`, and `unshare`, `flock`, and standard Linux utilities.

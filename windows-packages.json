@@ -1,0 +1,13 @@
+{
+  "tag": "fleetd-configless-windows-1.65.0",
+  "packages": {
+    "x64": {
+      "name": "fleetd-configless-windows-1.65.0-x64.msi",
+      "sha256": "2aa876edbf798fb28f78a868ab4a63b0dd3a993e58a0f52adadd43babc80bd0f"
+    },
+    "arm64": {
+      "name": "fleetd-configless-windows-1.65.0-arm64.msi",
+      "sha256": "5f61f2877f216e31419ed2d6dadf85f51d793ffe9e4c3f2e6e3c1fb90548abde"
+    }
+  }
+}

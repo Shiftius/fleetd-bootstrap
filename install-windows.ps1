@@ -49,6 +49,27 @@ function Set-OrbitEnvironment([string[]]$Values) {
         -Value $Values -Force | Out-Null
 }
 
+function Stop-OrbitAndWait {
+    $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$serviceName'").ProcessId
+    $process = if ($servicePid) { Get-Process -Id $servicePid -ErrorAction SilentlyContinue }
+    Stop-Service -Name $serviceName -Force
+    if ($process -and -not $process.WaitForExit(20000)) { throw 'Orbit did not exit after the stop request.' }
+}
+
+function Get-BinaryMachine([string]$BinaryPath) {
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($BinaryPath))
+    try {
+        if ($reader.ReadUInt16() -ne 0x5A4D) { throw 'Not a Windows executable.' }
+        $reader.BaseStream.Position = 0x3C
+        $offset = $reader.ReadUInt32()
+        $reader.BaseStream.Position = $offset
+        if ($reader.ReadUInt32() -ne 0x4550) { throw 'Invalid Windows executable header.' }
+        return $reader.ReadUInt16()
+    } finally {
+        $reader.Dispose()
+    }
+}
+
 function Wait-ForFleetProof([string]$Phase, [datetime]$Since) {
     $deadline = [datetime]::UtcNow.AddSeconds($ProofTimeoutSeconds)
     $request = [pscustomobject]@{ FleetUrl = $origin; HostUuid = $uuid; Phase = $Phase; NotBeforeUtc = $Since }
@@ -67,8 +88,8 @@ if (-not [Environment]::Is64BitProcess) { throw 'Use a native 64-bit PowerShell 
 $architectures = @(Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Architecture -Unique)
 if ($architectures.Count -ne 1) { throw 'Unable to determine the native CPU architecture.' }
 switch ($architectures[0]) {
-    9 { $arch = 'x64' }
-    12 { $arch = 'arm64' }
+    9 { $arch = 'x64'; $machine = 0x8664 }
+    12 { $arch = 'arm64'; $machine = 0xAA64 }
     default { throw 'Windows fleetd supports x64 and ARM64 only.' }
 }
 
@@ -116,6 +137,13 @@ try {
         Where-Object { $_.FullName -like '*\bin\orbit\orbit.exe' })
     if ($orbits.Count -ne 1) { throw 'Expected exactly one Orbit service executable.' }
     $payload = $orbits[0].Directory.Parent.Parent.FullName
+    $osqueries = @(Get-ChildItem -LiteralPath $payload -Filter osqueryd.exe -File -Recurse)
+    if (-not $osqueries.Count -or (Get-BinaryMachine $orbits[0].FullName) -ne $machine) {
+        throw 'The MSI does not contain a matching native Orbit/osquery payload.'
+    }
+    foreach ($binary in $osqueries) {
+        if ((Get-BinaryMachine $binary.FullName) -ne $machine) { throw 'The osquery architecture does not match the host.' }
+    }
     foreach ($name in @('secret.txt', 'secret-orbit-node-key.txt', 'osquery.db')) {
         if (Test-Path -LiteralPath (Join-Path $payload $name)) { throw 'Package contains enrolled state.' }
     }
@@ -161,7 +189,7 @@ Unregister-ScheduledTask -TaskName '$taskName' -Confirm:`$false -ErrorAction Sil
     Start-Service -Name $serviceName
     Wait-ForFleetProof -Phase 'enrollment' -Since $since
 
-    Stop-Service -Name $serviceName
+    Stop-OrbitAndWait
     Remove-Item -LiteralPath $secretFile -Force
     if (Test-Path -LiteralPath $generatedSecret) { Remove-Item -LiteralPath $generatedSecret -Force }
     $scriptsFlag = ([bool]$EnableScripts).ToString().ToLowerInvariant()
@@ -178,12 +206,23 @@ Unregister-ScheduledTask -TaskName '$taskName' -Confirm:`$false -ErrorAction Sil
     $installed = $true
     Write-Output 'Fleet osquery verified after scrub and enabled for automatic startup.'
 } finally {
-    if ($serviceCreated -and -not $installed) {
-        Set-Service -Name $serviceName -StartupType Disabled -ErrorAction SilentlyContinue
-        Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
-        Remove-ItemProperty -LiteralPath $serviceKey -Name Environment -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $generatedSecret) { Remove-Item -LiteralPath $generatedSecret -Force }
+    try {
+        if ($serviceCreated -and -not $installed) {
+            Set-Service -Name $serviceName -StartupType Disabled
+            Stop-OrbitAndWait
+        }
+    } finally {
+        if ($serviceCreated -and -not $installed) {
+            Remove-ItemProperty -LiteralPath $serviceKey -Name Environment -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $generatedSecret) { Remove-Item -LiteralPath $generatedSecret -Force }
+        }
+        for ($attempt = 0; $attempt -lt 6 -and (Test-Path -LiteralPath $work); $attempt++) {
+            try { Remove-Item -LiteralPath $work -Recurse -Force }
+            catch {
+                if ($attempt -eq 5) { throw }
+                Start-Sleep -Milliseconds 500
+            }
+        }
     }
-    Remove-Item -LiteralPath $work -Recurse -Force
     if ($watchdogRegistered) { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false }
 }

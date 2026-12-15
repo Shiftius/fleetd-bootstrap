@@ -1,7 +1,8 @@
 # Windows Fleet provisioning
 
 Use native 64-bit Windows PowerShell 5.1 or newer on x64 or ARM64. The
-versioned MSI assets use Fleet's Orbit 1.65.0 and osquery 5.24.1 builds.
+[versioned MSI assets](https://github.com/Shiftius/fleetd-bootstrap/releases/tag/fleetd-configless-windows-1.65.0)
+use Fleet's Orbit 1.65.0 and osquery 5.24.1 builds.
 The rebuilt MSIs are unsigned; verify their published SHA-256 using the
 manifest in a reviewed checkout. Do not bypass an organization's code-signing
 policy. The original Fleet configless MSI uses command-line properties; this

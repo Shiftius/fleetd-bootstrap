@@ -7,7 +7,7 @@ umask 077
 unset ORBIT_ENROLL_SECRET ORBIT_ENROLL_SECRET_PATH bootstrap_input
 
 usage() {
-    printf '%s\n' 'Usage: fleetd-bootstrap.sh install ID HTTPS_ORIGIN CONFIGLESS_PACKAGE SHA256 [--enable-scripts]' \
+    printf '%s\n' 'Usage: fleetd-bootstrap.sh install ID HTTPS_ORIGIN CONFIGLESS_PACKAGE SHA256 [--enable-scripts] [--enable-auto-updates]' \
         'Provide the enrollment secret on stdin. One independent Linux systemd service per ID.'
 }
 fail() { printf 'fleetd-bootstrap: %s\n' "$1" >&2; exit 1; }
@@ -17,9 +17,16 @@ instance=${2:-}
 [[ $instance =~ ^[a-z][a-z0-9-]{0,30}$ ]] || fail 'invalid instance ID (see --help)'
 case $mode in
     install)
-        [[ $# == 5 || ( $# == 6 && $6 == --enable-scripts ) ]] || fail 'invalid arguments (see --help)'
-        origin=$3 package=$4 digest=$5 scripts=false
-        [[ $# != 6 ]] || scripts=true
+        [[ $# -ge 5 ]] || fail 'invalid arguments (see --help)'
+        origin=$3 package=$4 digest=$5 scripts=false auto_updates=false
+        shift 5
+        for option do
+            case $option in
+                --enable-scripts) scripts=true ;;
+                --enable-auto-updates) auto_updates=true ;;
+                *) fail 'invalid install option (see --help)' ;;
+            esac
+        done
         [[ $origin =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$ ]] || fail 'expected a bare HTTPS origin'
         [[ $digest =~ ^[a-f0-9]{64}$ ]] || fail 'expected a lowercase SHA-256 digest'
         case $package in *.deb) format=deb ;; *.rpm) format=rpm ;; *) fail 'expected a DEB or RPM' ;; esac
@@ -39,23 +46,40 @@ unit=/etc/systemd/system/$service
 timer=fleetd-bootstrap-expire-$instance
 marker=bootstrap-no-enrollment-credential
 
+read_update_policy() {
+    stored_auto_updates=false
+    if [[ -f $data/auto-updates ]]; then
+        IFS= read -r stored_auto_updates < "$data/auto-updates"
+    fi
+    [[ $stored_auto_updates == true || $stored_auto_updates == false ]] || fail 'invalid stored update policy'
+}
+
 if [[ $mode == _run ]]; then
     [[ -f $data/.managed ]] || fail 'missing instance state'
     IFS= read -r origin < "$data/origin"
     IFS= read -r binary < "$data/orbit-binary"
     IFS= read -r scripts < "$data/scripts"
-    options=("PATH=$PATH" "ORBIT_FLEET_URL=$origin" "ORBIT_ENABLE_SCRIPTS=$scripts")
+    read_update_policy
+    options=("PATH=$PATH" "ORBIT_FLEET_URL=$origin"
+             'ORBIT_ORBIT_CHANNEL=stable' 'ORBIT_OSQUERYD_CHANNEL=stable' 'ORBIT_UPDATE_INTERVAL=15m0s'
+             'ORBIT_UPDATE_URL=https://updates.fleetdm.com')
     if [[ -s $input ]]; then
         options+=("ORBIT_ENROLL_SECRET_PATH=$input")
+        # Keep the verified payload and prevent scripts from accessing enrollment input.
+        stored_auto_updates=false
+        scripts=false
         # Keep enrollment-time agent output (including remote errors) out of logs.
         exec >/dev/null 2>&1
     else
         # A non-credential value satisfies older Orbit startup validation.
         options+=("ORBIT_ENROLL_SECRET=$marker")
     fi
+    options+=("ORBIT_ENABLE_SCRIPTS=$scripts")
+    args=(--root-dir "$data")
+    if [[ $stored_auto_updates == false ]]; then args+=(--disable-updates); fi
     umask 022
     exec env -i "${options[@]}" /usr/bin/unshare --mount --pid --fork --mount-proc \
-        --propagation private --kill-child=SIGTERM -- "$data/$binary" --root-dir "$data" --disable-updates
+        --propagation private --kill-child=SIGTERM -- "$data/$binary" "${args[@]}"
 fi
 
 if [[ $mode == _expire ]]; then
@@ -78,7 +102,9 @@ flock -n 9 || fail 'another installation of this instance is running'
 [[ ! -e $input ]] || fail 'previous enrollment input has not expired'
 if [[ -e $data || -L $data || -e $unit || -L $unit ]]; then
     [[ ! -L $data && ! -L $unit && -f $data/.managed && -f $unit ]] || fail 'instance path already in use'
-    [[ $(< "$data/origin") == "$origin" && $(< "$data/digest") == "$digest" && $(< "$data/scripts") == "$scripts" ]] ||
+    read_update_policy
+    [[ $(< "$data/origin") == "$origin" && $(< "$data/digest") == "$digest" &&
+       $(< "$data/scripts") == "$scripts" && $stored_auto_updates == "$auto_updates" ]] ||
         fail 'refusing to change an existing instance'
     [[ -f $data/.enrollment-verified && -s $data/secret-orbit-node-key.txt ]] &&
         systemctl is-enabled --quiet "$service" &&
@@ -130,7 +156,7 @@ binary=bin/orbit/$platform/stable/orbit
 for path in secret.txt secret-orbit-node-key.txt osquery.db; do
     [[ ! -e $orbit_tree/$path && ! -L $orbit_tree/$path ]] || fail 'package contains enrollment state'
 done
-for path in origin orbit-binary scripts digest .managed .enrollment-verified bootstrap; do
+for path in origin orbit-binary scripts auto-updates digest .managed .enrollment-verified bootstrap; do
     [[ ! -e $orbit_tree/$path && ! -L $orbit_tree/$path ]] || fail 'package contains a reserved path'
 done
 chown -R root:root "$orbit_tree"
@@ -138,11 +164,16 @@ chmod 0755 "$orbit_tree"
 printf '%s\n' "$origin" > "$orbit_tree/origin"
 printf '%s\n' "$binary" > "$orbit_tree/orbit-binary"
 printf '%s\n' "$scripts" > "$orbit_tree/scripts"
+printf '%s\n' "$auto_updates" > "$orbit_tree/auto-updates"
 printf '%s\n' "$digest" > "$orbit_tree/digest"
+ln -sfnT -- "$data/$binary" "$orbit_tree/bin/orbit/orbit"
 touch "$orbit_tree/.managed"
 install -m 0700 -- "$0" "$orbit_tree/bootstrap"
 mv -- "$orbit_tree" "$data"
 
+# Orbit can exit successfully to let systemd launch the newly updated binary.
+restart_policy=on-failure
+if [[ $auto_updates == true ]]; then restart_policy=always; fi
 cat > "$stage/agent.service" <<EOF
 [Unit]
 Description=Isolated Fleet agent ($instance)
@@ -152,7 +183,7 @@ After=network-online.target
 [Service]
 Type=simple
 ExecStart=$data/bootstrap _run $instance
-Restart=on-failure
+Restart=$restart_policy
 RestartSec=4
 KillMode=control-group
 TimeoutStopSec=10

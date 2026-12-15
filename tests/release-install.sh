@@ -29,6 +29,7 @@ asserted_input=
 IFS= read -r asserted_input
 [[ $asserted_input == synthetic-input && $1 == install && $2 == demo && $3 == https://fleet.example.com ]]
 [[ ${4##*/} == "$test_package" && $(<"$4") == 'synthetic package' && $5 == "$test_sha" ]]
+[[ ${*:6} == "${test_flags:-}" ]]
 FIXTURE
 
 assert_install() {
@@ -42,9 +43,14 @@ assert_install aarch64 deb fleet-osquery_1.64.0_arm64.deb 0b9a2a37ce18b7f69d8470
 assert_install x86_64 rpm fleet-osquery-1.64.0.x86_64.rpm 72c869cb724c98b228ac5712e6077efdca3760d9f13af466449e20fbf03d90be
 assert_install aarch64 rpm fleet-osquery-1.64.0.aarch64.rpm fbe37b6db0d8d62b41cbb6c98ff3aa7ddd0e4a4ffc63c6aa42d71b579a66f194
 
+export test_flags='--enable-scripts --enable-auto-updates'
+printf '%s\n' synthetic-input | bash "$work/install.sh" demo https://fleet.example.com rpm --enable-scripts --enable-auto-updates
+[[ $(find "$TMPDIR" -mindepth 1 -print -quit) == '' ]]
+unset test_flags
+
 export test_curl_exit=22
 (printf '%s\n' synthetic-input | bash "$work/install.sh" demo https://fleet.example.com rpm) && exit 1
 [[ $(find "$TMPDIR" -mindepth 1 -print -quit) == '' ]]
 export test_arch=unsupported
 bash "$work/install.sh" demo https://fleet.example.com deb < /dev/null && exit 1
-printf 'PASS: release URLs and digests, stdin delivery, unsupported architecture, and cleanup\n'
+printf 'PASS: release URLs and digests, runtime flags, stdin delivery, unsupported architecture, and cleanup\n'

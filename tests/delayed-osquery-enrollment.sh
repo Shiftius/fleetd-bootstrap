@@ -3,6 +3,8 @@
 # Run only on a disposable, root-operated systemd Linux VM with ldb and dpkg-deb.
 set -euo pipefail
 [[ $EUID == 0 ]] || { printf 'This integration test requires root on a disposable VM.\n' >&2; exit 1; }
+features=${1:-false}
+[[ $features == true || $features == false ]]
 helper=$(realpath "$(dirname "$0")/../fleetd-bootstrap.sh")
 work=$(mktemp -d)
 id=fleet-test-$$
@@ -25,11 +27,16 @@ printf 'Package: fleetd-fixture\nVersion: 1\nArchitecture: %s\nMaintainer: Fixtu
 cp /bin/sleep "$orbit/fixture/orbit"
 cp /bin/sleep "$orbit/fixture/osqueryd"
 cp /bin/sleep "$orbit/bin/osqueryd/$platform/stable/osqueryd"
+printf '%s\n' "$features" > "$orbit/fixture/expect-features"
 cat > "$orbit/bin/orbit/$platform/stable/orbit" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 root=$2
+expected=$(< "$root/fixture/expect-features")
+[[ $ORBIT_ORBIT_CHANNEL == stable && $ORBIT_OSQUERYD_CHANNEL == stable ]]
+[[ $ORBIT_UPDATE_INTERVAL == 15m0s && $ORBIT_UPDATE_URL == https://updates.fleetdm.com ]]
 if [[ -v ORBIT_ENROLL_SECRET_PATH ]]; then
+    [[ $ORBIT_ENABLE_SCRIPTS == false && ${3:-} == --disable-updates ]]
     printf 'orbit-test-identity' > "$root/secret-orbit-node-key.txt"
     ldb --db="$root/osquery.db" --create_if_missing put fixture initial
     # An initialized DB, and even an empty nodeKey record, are not enrollment.
@@ -39,6 +46,17 @@ if [[ -v ORBIT_ENROLL_SECRET_PATH ]]; then
     ldb --db="$root/osquery.db" put nodeKey osquery-test-identity
 else
     [[ ${ORBIT_ENROLL_SECRET:-} == bootstrap-no-enrollment-credential ]]
+    [[ $ORBIT_ENABLE_SCRIPTS == "$expected" ]]
+    if [[ $expected == true ]]; then
+        [[ $# == 2 ]]
+        if [[ ! -e $root/fixture/update-exited ]]; then
+            # Simulate Orbit exiting successfully after a signed update.
+            touch "$root/fixture/update-exited"
+            exit 0
+        fi
+    else
+        [[ ${3:-} == --disable-updates ]]
+    fi
 fi
 "$root/fixture/orbit" 120 &
 "$root/fixture/osqueryd" 120 &
@@ -47,9 +65,14 @@ EOF
 chmod +x "$orbit/bin/orbit/$platform/stable/orbit"
 dpkg-deb --root-owner-group --build "$pkg" "$work/package.deb" >/dev/null
 digest=$(sha256sum "$work/package.deb")
-printf '%s\n' synthetic-enrollment-input | "$helper" install "$id" https://fleet.example.com "$work/package.deb" "${digest%% *}"
+flags=()
+if [[ $features == true ]]; then flags+=(--enable-scripts --enable-auto-updates); fi
+printf '%s\n' synthetic-enrollment-input | "$helper" install "$id" https://fleet.example.com "$work/package.deb" "${digest%% *}" "${flags[@]}"
 test ! -e "$input"
 test -f "$state/.enrollment-verified"
+[[ $(< "$state/scripts") == "$features" && $(< "$state/auto-updates") == "$features" ]]
+[[ $(readlink "$state/bin/orbit/orbit") == "$state/bin/orbit/$platform/stable/orbit" ]]
+if [[ $features == true ]]; then test -f "$state/fixture/update-exited"; fi
 systemctl is-active --quiet "$unit"
 systemctl is-enabled --quiet "$unit"
-printf 'PASS: empty osquery key did not trigger scrub; cached key survived restart.\n'
+printf 'PASS: cached key survived restart; scripts and post-cleanup updater policy matched %s.\n' "$features"

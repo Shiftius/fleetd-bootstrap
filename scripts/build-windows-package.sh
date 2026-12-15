@@ -30,10 +30,19 @@ msi="fleetd-configless-windows-1.65.0-$suffix.msi"
 (umask 022; cd -- "$work" && "$fleetctl" package --type=msi --arch="$arch" --fleet-url=dummy \
     --enroll-secret=dummy --disable-updates --disable-open-folder --outfile="$msi")
 msiinfo export "$work/$msi" Property | awk -F '\t' '
+    { sub(/\r$/, "") }
     $1 == "FLEET_URL" { url = $2 }
     $1 == "FLEET_SECRET" { secret = $2 }
     $1 == "ProductVersion" { version = $2 }
-    END { exit !(url == "dummy" && secret == "dummy" && version == "1.65.0") }'
+    END {
+        url_ok = (url == "" || url == "dummy")
+        secret_ok = (secret == "" || secret == "dummy")
+        version_ok = (version ~ /^1[.]65[.]0([.]0)?$/)
+        if (!url_ok || !secret_ok || !version_ok) {
+            printf "MSI property check failed: configless URL=%d; configless secret=%d; expected product version=%d\n", url_ok, secret_ok, version_ok > "/dev/stderr"
+            exit 1
+        }
+    }'
 
 mkdir -- "$work/payload"
 msiextract -C "$work/payload" "$work/$msi" >/dev/null

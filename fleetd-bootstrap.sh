@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 set +x
 set -euo pipefail
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin
 umask 077
 unset ORBIT_ENROLL_SECRET ORBIT_ENROLL_SECRET_PATH bootstrap_input
 

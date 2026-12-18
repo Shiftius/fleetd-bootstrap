@@ -147,7 +147,9 @@ case $format in
     deb) dpkg-deb --extract "$payload/agent.deb" "$payload/tree" ;;
     rpm)
         mkdir "$payload/tree"
-        (cd "$payload/tree" && rpm2cpio "$payload/agent.rpm" | cpio -id --quiet --no-absolute-filenames --no-preserve-owner)
+        # Keep Orbit's updater directories executable at their packaged modes.
+        # Only extraction uses this umask, inside the root-private payload.
+        (umask 022 && cd "$payload/tree" && rpm2cpio "$payload/agent.rpm" | cpio -id --quiet --no-absolute-filenames --no-preserve-owner)
         ;;
 esac
 orbit_tree=$payload/tree/opt/orbit

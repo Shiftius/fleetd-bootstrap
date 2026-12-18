@@ -1,10 +1,12 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Run only on a disposable, root-operated systemd Linux VM with ldb and dpkg-deb.
+# Run only on a disposable, root-operated systemd Linux VM with the package tools.
 set -euo pipefail
 [[ $EUID == 0 ]] || { printf 'This integration test requires root on a disposable VM.\n' >&2; exit 1; }
 features=${1:-false}
+format=${2:-deb}
 [[ $features == true || $features == false ]]
+[[ $format == deb || $format == rpm ]]
 helper=$(realpath "$(dirname "$0")/../fleetd-bootstrap.sh")
 work=$(mktemp -d)
 id=fleet-test-$$
@@ -48,6 +50,8 @@ else
     [[ ${ORBIT_ENROLL_SECRET:-} == bootstrap-no-enrollment-credential ]]
     [[ $ORBIT_ENABLE_SCRIPTS == "$expected" ]]
     if [[ $expected == true ]]; then
+        # Orbit's updater rejects an existing bin directory with mode 0700.
+        [[ $(stat -c %a "$root/bin") == 755 ]]
         [[ $# == 2 ]]
         if [[ ! -e $root/fixture/update-exited ]]; then
             # Simulate Orbit exiting successfully after a signed update.
@@ -63,11 +67,42 @@ fi
 wait
 EOF
 chmod +x "$orbit/bin/orbit/$platform/stable/orbit"
-dpkg-deb --root-owner-group --build "$pkg" "$work/package.deb" >/dev/null
-digest=$(sha256sum "$work/package.deb")
+case $format in
+    deb)
+        package=$work/package.deb
+        dpkg-deb --root-owner-group --build "$pkg" "$package" >/dev/null
+        ;;
+    rpm)
+        export FLEET_TEST_RPM_PAYLOAD="$pkg/opt"
+        cat > "$work/fleetd-fixture.spec" <<'EOF'
+%global _build_id_links none
+%global __os_install_post %{nil}
+Name: fleetd-fixture
+Version: 1
+Release: 1
+Summary: Synthetic Fleet test payload
+License: MIT
+AutoReqProv: no
+
+%description
+Synthetic Fleet test payload.
+
+%install
+mkdir -p "%{buildroot}/opt"
+cp -a "$FLEET_TEST_RPM_PAYLOAD/orbit" "%{buildroot}/opt/"
+
+%files
+/opt/orbit
+EOF
+        rpmbuild --quiet --define "_topdir $work/rpm" -bb "$work/fleetd-fixture.spec"
+        package=$(find "$work/rpm/RPMS" -type f -name '*.rpm' -print -quit)
+        [[ -n $package ]]
+        ;;
+esac
+digest=$(sha256sum "$package")
 flags=()
 if [[ $features == true ]]; then flags+=(--enable-scripts --enable-auto-updates); fi
-printf '%s\n' synthetic-enrollment-input | "$helper" install "$id" https://fleet.example.com "$work/package.deb" "${digest%% *}" "${flags[@]}"
+printf '%s\n' synthetic-enrollment-input | "$helper" install "$id" https://fleet.example.com "$package" "${digest%% *}" "${flags[@]}"
 test ! -e "$input"
 test -f "$state/.enrollment-verified"
 [[ $(< "$state/scripts") == "$features" && $(< "$state/auto-updates") == "$features" ]]
@@ -75,4 +110,4 @@ test -f "$state/.enrollment-verified"
 if [[ $features == true ]]; then test -f "$state/fixture/update-exited"; fi
 systemctl is-active --quiet "$unit"
 systemctl is-enabled --quiet "$unit"
-printf 'PASS: cached key survived restart; scripts and post-cleanup updater policy matched %s.\n' "$features"
+printf 'PASS (%s): cached key survived restart; scripts and post-cleanup updater policy matched %s.\n' "$format" "$features"

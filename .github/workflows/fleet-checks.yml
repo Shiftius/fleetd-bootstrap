@@ -29,7 +29,7 @@ jobs:
       - name: Install test tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends shellcheck rocksdb-tools
+          sudo apt-get install -y --no-install-recommends shellcheck rocksdb-tools rpm rpm2cpio cpio
 
       - name: Lint and smoke-test the helper
         run: |
@@ -44,3 +44,4 @@ jobs:
         run: |
           sudo bash tests/delayed-osquery-enrollment.sh
           sudo bash tests/delayed-osquery-enrollment.sh true
+          sudo bash tests/delayed-osquery-enrollment.sh true rpm

@@ -44,6 +44,20 @@ function New-ProtectedDirectory([string]$Directory) {
     Set-Acl -LiteralPath $Directory -AclObject $acl
 }
 
+function Request-FleetRefresh {
+    try {
+        $deviceToken = (Get-Content -Raw -LiteralPath (Join-Path $installRoot 'identifier')).Trim()
+        if ($deviceToken -notmatch '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\z') {
+            throw 'Invalid device token.'
+        }
+        Invoke-RestMethod -Method Post -Uri "$origin/api/v1/fleet/device/$deviceToken/refetch" `
+            -MaximumRedirection 0 -TimeoutSec 5 -ErrorAction Stop -Verbose:$false -Debug:$false | Out-Null
+    } catch {
+        # HTTP exceptions may contain the device token in their request URL.
+        throw 'Fleet did not accept the host-detail refresh request.'
+    }
+}
+
 function Set-OrbitEnvironment([string[]]$Values) {
     New-ItemProperty -LiteralPath $serviceKey -Name Environment -PropertyType MultiString `
         -Value $Values -Force | Out-Null
@@ -225,6 +239,7 @@ Unregister-ScheduledTask -TaskName '$taskName' -Confirm:`$false -ErrorAction Sil
     $since = [datetime]::UtcNow
     Start-Service -Name $serviceName
     Wait-ForFleetProof -Phase 'after-scrub' -Since $since
+    if ($EnableScripts) { Request-FleetRefresh }
     Set-Service -Name $serviceName -StartupType Automatic
     $installed = $true
     Write-Output 'Fleet osquery verified after scrub and enabled for automatic startup.'

@@ -50,6 +50,7 @@ else
     [[ ${ORBIT_ENROLL_SECRET:-} == bootstrap-no-enrollment-credential ]]
     [[ $ORBIT_ENABLE_SCRIPTS == "$expected" ]]
     if [[ $expected == true ]]; then
+        printf '%s' 11111111-2222-4333-8444-555555555555 > "$root/identifier"
         # Orbit's updater rejects an existing bin directory with mode 0700.
         [[ $(stat -c %a "$root/bin") == 755 ]]
         [[ $# == 2 ]]
@@ -102,12 +103,37 @@ esac
 digest=$(sha256sum "$package")
 flags=()
 if [[ $features == true ]]; then flags+=(--enable-scripts --enable-auto-updates); fi
+
+# Exercise the post-cleanup refresh request without contacting Fleet.
+curl() {
+    local config method='' argument
+    config=$(cat)
+    [[ $config == 'url = "https://fleet.example.com/api/v1/fleet/device/11111111-2222-4333-8444-555555555555'* ]] || return 90
+    [[ ! -e $FLEET_TEST_INPUT && ! -e $FLEET_TEST_STATE/.enrollment-verified ]] || return 91
+    while [[ $# -gt 0 ]]; do
+        argument=$1
+        shift
+        if [[ $argument == --request ]]; then method=$1; shift; fi
+    done
+    [[ $method == POST && $config == *'/refetch"' ]] || return 92
+    [[ ! -e $FLEET_TEST_STATE/fixture/refreshed ]] || return 93
+    touch "$FLEET_TEST_STATE/fixture/refreshed"
+    # Acceptance is sufficient; the installer must not fetch updated details.
+    printf '200'
+}
+export FLEET_TEST_STATE=$state FLEET_TEST_INPUT=$input
+export -f curl
 printf '%s\n' synthetic-enrollment-input | "$helper" install "$id" https://fleet.example.com "$package" "${digest%% *}" "${flags[@]}"
 test ! -e "$input"
 test -f "$state/.enrollment-verified"
 [[ $(< "$state/scripts") == "$features" && $(< "$state/auto-updates") == "$features" ]]
 [[ $(readlink "$state/bin/orbit/orbit") == "$state/bin/orbit/$platform/stable/orbit" ]]
-if [[ $features == true ]]; then test -f "$state/fixture/update-exited"; fi
+if [[ $features == true ]]; then
+    test -f "$state/fixture/update-exited"
+    test -f "$state/fixture/refreshed"
+else
+    test ! -f "$state/fixture/refreshed"
+fi
 systemctl is-active --quiet "$unit"
 systemctl is-enabled --quiet "$unit"
 printf 'PASS (%s): cached key survived restart; scripts and post-cleanup updater policy matched %s.\n' "$format" "$features"

@@ -25,11 +25,12 @@ jobs:
           bash -n install.sh
           bash -n tests/delayed-osquery-enrollment.sh
           bash -n tests/release-install.sh
+          bash -n tests/refresh-request.sh
 
       - name: Install test tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends shellcheck rocksdb-tools rpm rpm2cpio cpio
+          sudo apt-get install -y --no-install-recommends curl shellcheck rocksdb-tools rpm rpm2cpio cpio
 
       - name: Lint and smoke-test the helper
         run: |
@@ -39,6 +40,9 @@ jobs:
 
       - name: Test release package selection and cleanup
         run: bash tests/release-install.sh
+
+      - name: Test device refresh request
+        run: bash tests/refresh-request.sh
 
       - name: Test delayed enrollment and restart after scrubbing
         run: |

@@ -41,6 +41,10 @@ controller; don't copy it to the guest or substitute a hostname-only match.
 The temporary secret file is limited to SYSTEM and Administrators. Orbit's
 Windows keystore is disabled for this path. The temporary secret and staging
 files are removed and the service restarted before the second confirmation.
+When scripts are enabled, the installer then sends one host-detail refresh
+request using the agent's device token and native PowerShell. It waits only for
+Fleet to accept the request, with a five-second timeout, and does not poll for
+updated details. A rejected request fails installation.
 A host-side expiry task attempts to stop the service and scrub staging if the
 installer is interrupted. Failed installs deliberately leave a disabled
 service and agent state for inspection, without replacing an existing agent.

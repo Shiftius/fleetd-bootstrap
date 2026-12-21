@@ -8,6 +8,7 @@ For native Windows x64 and ARM64, see [Windows provisioning](docs/windows.md).
 
 - Linux on x86-64 or ARM64, with Bash, systemd, cgroup v2, a tmpfs at `/run`, and `unshare`, `flock`, and standard Linux utilities.
 - A compatible RocksDB `ldb` binary on the system path with secondary-instance support (from `rocksdb-tools` on Debian/Ubuntu). The helper fails closed if it can't confirm the osquery key using the installed reader.
+- When using `--enable-scripts`, `curl` to request a host-detail refresh from Fleet.
 - A trusted, matching-architecture configless Fleet DEB or RPM with the standard `/opt/orbit` payload. Use `dpkg-deb` for DEBs or `rpm2cpio` and `cpio` for RPMs. Do not use an installer that embeds enrollment settings.
 - The package's SHA-256 from a trusted source. A digest copied from the same untrusted place as a package is not an authenticity check. Review and pin the helper source before running it as root.
 - The target's HTTPS origin and an enrollment secret delivered privately at runtime. The origin must have a certificate trusted by the host. There is no option to bypass TLS verification.
@@ -35,7 +36,17 @@ Run from a trusted root session. This example assumes your secret provider has a
 
 The caller owns the input source. Prefer a direct pipe from a trusted secret provider, or remove your source file when done. Do not pass the enrollment secret as an argument, export it, or put it in user data, shell history, or a script. Don't enable tracing or input recording on the secret delivery path.
 
-The helper verifies the package before extracting its agent payload (package hooks are not run). It starts an isolated service and waits for both the Orbit node key and osquery's cached TLS node key. Opening the osquery database alone does not count as enrollment. The database is read via a RocksDB secondary instance in root-only runtime storage; neither key is logged. The helper removes the runtime enrollment secret, restarts the agent, then enables the service only after the processes are running and the osquery key is still present. A systemd timer discards the runtime secret and stops unfinished enrollment if the installer is interrupted. Confirm online check-in on the Fleet server after installation. A local success status alone isn't proof of server-side connectivity.
+The helper verifies the package before extracting its agent payload (package hooks are not run). It starts an isolated service and waits for both the Orbit node key and osquery's cached TLS node key. Opening the osquery database alone does not count as enrollment. The database is read via a RocksDB secondary instance in root-only runtime storage; neither key is logged. The helper removes the runtime enrollment secret, restarts the agent, then enables the service only after the processes are running and the osquery key is still present. A systemd timer discards the runtime secret and stops unfinished enrollment if the installer is interrupted.
+
+With `--enable-scripts`, the helper requests one host-detail refresh after
+secret cleanup and restart, using that agent's rotating device token. No
+administrative API token is required. The device token is kept out of command
+arguments and log output. The request has a five-second timeout; a rejected
+request fails installation and leaves the service disabled. Once Fleet accepts
+the request, installation continues without polling or waiting for the update.
+Fleet collects the refreshed details on a subsequent agent check-in. Confirm
+online check-in on the Fleet server after installation; a successful refresh
+request alone does not confirm that the updated details have arrived.
 
 Remote scripts and automatic agent updates are off when the caller does not
 request them. `--enable-scripts` lets authorized Fleet operators run scripts on
@@ -53,7 +64,9 @@ This is an independent Linux helper. Test your specific distro, Fleet package, a
 ## Development checks
 
 The `Fleet helper checks` job runs Bash syntax checks, warning-level ShellCheck,
-CLI smoke checks, release selection tests, and the delayed-enrollment regression. The
+CLI smoke checks, release selection tests, refresh-request tests, and the
+delayed-enrollment regression. Run `bash tests/refresh-request.sh` for the
+one-shot refresh tests; the HTTP calls are mocked. The enrollment
 regression uses a synthetic package and a fake credential on a disposable
 GitHub-hosted Linux runner; it needs no Fleet or AWS access. To run it locally,
 use a disposable Debian/Ubuntu systemd VM with `rocksdb-tools` installed:

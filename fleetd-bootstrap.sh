@@ -11,6 +11,22 @@ usage() {
         'Provide the enrollment secret on stdin. One independent Linux systemd service per ID.'
 }
 fail() { printf 'fleetd-bootstrap: %s\n' "$1" >&2; exit 1; }
+
+request_fleet_refresh() {
+    local token status
+    [[ -s $data/identifier ]] || fail 'missing Fleet device token for host-detail refresh'
+    token=$(< "$data/identifier")
+    [[ $token =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] ||
+        fail 'invalid Fleet device token for host-detail refresh'
+    # Device tokens authorize only this host. Keep them out of argv and error output.
+    status=$(printf 'url = "%s/api/v1/fleet/device/%s/refetch"\n' "$origin" "$token" |
+        curl --disable --config - --request POST --proto '=https' --silent --fail \
+            --connect-timeout 3 --max-time 5 --output /dev/null --write-out '%{http_code}' 2>/dev/null) ||
+        fail "Fleet did not accept the host-detail refresh request for $instance at $origin"
+    [[ $status == 2[0-9][0-9] ]] ||
+        fail "Fleet did not accept the host-detail refresh request for $instance at $origin"
+}
+
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
 mode=${1:-}
 instance=${2:-}
@@ -113,6 +129,9 @@ if [[ -e $data || -L $data || -e $unit || -L $unit ]]; then
     exit 0
 fi
 command -v ldb >/dev/null || fail 'RocksDB ldb is required to verify osquery enrollment'
+if [[ $scripts == true ]]; then
+    command -v curl >/dev/null || fail 'curl is required to request a Fleet host-detail refresh'
+fi
 [[ $(systemctl show --property=LoadState --value "$service") == not-found ]] || fail 'systemd unit name already in use'
 case $(uname -m) in
     x86_64) platform=linux ;;
@@ -261,7 +280,8 @@ main_pid=$(systemctl show --property=MainPID --value "$service")
 sleep 5
 [[ $main_pid != 0 && $(systemctl show --property=MainPID --value "$service") == "$main_pid" ]] &&
     processes_ready && osquery_enrolled || fail 'the credential-free service did not stay enrolled and active'
+if [[ $scripts == true ]]; then request_fleet_refresh; fi
 touch "$data/.enrollment-verified"
 systemctl enable --quiet "$service"
 success=true
-printf 'Installed %s; enrollment input removed. Confirm the host checks in on the Fleet server.\n' "$service"
+printf 'Installed %s; enrollment input removed.\n' "$service"
